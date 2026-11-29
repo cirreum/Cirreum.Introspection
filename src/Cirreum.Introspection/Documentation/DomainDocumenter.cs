@@ -30,6 +30,12 @@ public class DomainDocumenter(
 	IServiceScopeFactory scopeFactory
 ) : IDomainDocumenter {
 
+	// A client that registers no grant provider does not run the grant gate; the server
+	// handling the operation does.
+	private bool GrantsEnforcedByServer =>
+		domainEnvironment.RuntimeType is DomainRuntimeType.BlazorWasm or DomainRuntimeType.MauiHybrid
+		&& !domainModel.IsOperationGrantProviderRegistered;
+
 	public string GenerateMarkdown() {
 
 		using var scope = scopeFactory.CreateScope();
@@ -100,10 +106,10 @@ public class DomainDocumenter(
 
 		// Domain details are available in the Domain Architecture tab and analysis results
 
-		// Authorization Constraints (Phase 1, Step 2)
+		// Authorization Constraints (Stage 1, Step 1)
 		sb.AppendLine("## Authorization Constraints");
 		sb.AppendLine();
-		sb.AppendLine("`IAuthorizationConstraint` implementations run as Phase 1, Step 2 of the authorization pipeline, in registration order, after grant evaluation and before any operation authorizer or policy. Each can short-circuit the pipeline.");
+		sb.AppendLine("`IAuthorizationConstraint` implementations run as Stage 1, Step 1 of the authorization pipeline, in registration order, after grant evaluation and before any operation authorizer or policy. Each can short-circuit the pipeline.");
 		sb.AppendLine();
 		var constraintTypes = domainModel.GetAuthorizationConstraintTypes();
 		if (constraintTypes.Count == 0) {
@@ -119,7 +125,7 @@ public class DomainDocumenter(
 		}
 		sb.AppendLine();
 
-		// Grants (Phase 1, Step 1)
+		// Grants (Stage 1, Step 0)
 		sb.AppendLine("## Grants");
 		sb.AppendLine();
 		var grantedOperations = domainModel.GetAllOperations().Where(o => o.IsGranted).ToList();
@@ -127,7 +133,7 @@ public class DomainDocumenter(
 			sb.AppendLine("_No granted operations registered._");
 		} else {
 			sb.AppendLine($"- **Granted operations:** {grantedOperations.Count}");
-			sb.AppendLine($"- **`IOperationGrantProvider` registered:** {(domainModel.IsOperationGrantProviderRegistered ? "yes" : "**no — grant evaluation cannot run**")}");
+			sb.AppendLine($"- **`IOperationGrantProvider` registered:** {(domainModel.IsOperationGrantProviderRegistered ? "yes" : this.GrantsEnforcedByServer ? "no — enforced by the server that handles these operations" : "**no — grant evaluation cannot run**")}");
 			sb.AppendLine();
 
 			var byDomain = grantedOperations
@@ -158,7 +164,7 @@ public class DomainDocumenter(
 		sb.AppendLine();
 
 		// Analysis section
-		var analysisReport = this.RunAnalysis(sp, roleRegistry);
+		var analysisReport = this.RunAnalysis(roleRegistry);
 		sb.Append(analysisReport.ToMarkdown());
 
 		return sb.ToString();
@@ -201,7 +207,7 @@ public class DomainDocumenter(
 
 		sb.AppendLine();
 
-		// Authorization Constraints (Phase 1, Step 2)
+		// Authorization Constraints (Stage 1, Step 1)
 		sb.AppendLine("## CONSTRAINTS");
 		sb.AppendLine("Section,Order,TypeName,FullName,Namespace");
 		var constraintTypes = domainModel.GetAuthorizationConstraintTypes();
@@ -217,7 +223,7 @@ public class DomainDocumenter(
 		}
 		sb.AppendLine();
 
-		// Grants (Phase 1, Step 1)
+		// Grants (Stage 1, Step 0)
 		sb.AppendLine("## GRANTS");
 		sb.AppendLine("Section,GrantDomain,OperationName,OperationFullName,GrantableKind,Permissions,AuthorizerName,IsSelfScoped,GrantProviderRegistered");
 		var grantedOperationsForCsv = domainModel.GetAllOperations().Where(o => o.IsGranted).ToList();
@@ -340,7 +346,7 @@ public class DomainDocumenter(
 		sb.AppendLine();
 
 		// SECTION 5: Security analysis
-		var analysisReport = this.RunAnalysis(sp, roleRegistry);
+		var analysisReport = this.RunAnalysis(roleRegistry);
 		sb.AppendLine("## SECURITY ANALYSIS");
 		sb.AppendLine("Section,Category,Severity,Description,RelatedObjects,ImpactedOperations,ImpactedRoles");
 
@@ -473,8 +479,8 @@ public class DomainDocumenter(
 		sb.AppendLine("<div class=\"tabs\">");
 		// Tab order follows the DefaultAuthorization pipeline:
 		// Overview/Domain set the stage, then pipeline phases:
-		//   Grants (Phase 1, Step 1) → Constraints (Phase 1, Step 2)
-		//   → Operations (Phase 2 — authorizer rules) → Policies (Phase 3)
+		//   Grants (Stage 1, Step 0) → Constraints (Stage 1, Step 1)
+		//   → Operations (Stage 2 — authorizer rules) → Policies (Stage 3)
 		// Roles before Security Analysis closes the report.
 		sb.AppendLine("  <div class=\"tab active\" data-tab=\"overview\" onclick=\"showTab('overview')\">Overview</div>");
 		sb.AppendLine("  <div class=\"tab\" data-tab=\"domain\" onclick=\"showTab('domain')\">Domain Architecture</div>");
@@ -549,7 +555,7 @@ public class DomainDocumenter(
 		// Domain breakdown details are available through the Anonymous Operation analyzer issues and analysis
 
 		// Domain architecture issues - pulled from the analysis report
-		var analysisReportForDomain = this.RunAnalysis(sp, roleRegistry);
+		var analysisReportForDomain = this.RunAnalysis(roleRegistry);
 		var domainIssues = analysisReportForDomain.Issues
 			.Where(i => i.Category == "Anonymous Operations").ToList();
 		if (domainIssues.Count != 0) {
@@ -668,10 +674,10 @@ public class DomainDocumenter(
 		}
 		sb.AppendLine("</div>");
 
-		// Constraints Tab — IAuthorizationConstraint registrations (Phase 1, Step 2 of pipeline)
+		// Constraints Tab — IAuthorizationConstraint registrations (Stage 1, Step 1 of pipeline)
 		sb.AppendLine("<div id=\"constraints\" class=\"tab-content\">");
 		sb.AppendLine("  <h2>Authorization Constraints</h2>");
-		sb.AppendLine("  <p><code>IAuthorizationConstraint</code> implementations run as <strong>Phase 1, Step 2</strong> of the authorization pipeline, in registration order, after grant evaluation and before any operation authorizer or policy validator. Each can short-circuit the pipeline (e.g. global maintenance mode, tenant suspension, IP allow-list).</p>");
+		sb.AppendLine("  <p><code>IAuthorizationConstraint</code> implementations run as <strong>Stage 1, Step 1</strong> of the authorization pipeline, in registration order, after grant evaluation and before any operation authorizer or policy validator. Each can short-circuit the pipeline (e.g. global maintenance mode, tenant suspension, IP allow-list).</p>");
 
 		var constraintTypes = domainModel.GetAuthorizationConstraintTypes();
 		if (constraintTypes.Count == 0) {
@@ -700,7 +706,7 @@ public class DomainDocumenter(
 		// Grants Tab — granted operations grouped by grant domain
 		sb.AppendLine("<div id=\"grants\" class=\"tab-content\">");
 		sb.AppendLine("  <h2>Grants</h2>");
-		sb.AppendLine("  <p>Operations gated by the grant pipeline (<strong>Phase 1, Step 1</strong>). A granted operation implements one of <code>IGrantableSelfBase</code>, <code>IGrantableMutateBase</code>, <code>IGrantableLookupBase</code>, or <code>IGrantableSearchBase</code>, and (typically) declares one or more <code>[RequiresGrant]</code> permissions. Grant evaluation runs through the registered <code>IOperationGrantProvider</code> before constraints, operation authorizers, or policy validators.</p>");
+		sb.AppendLine("  <p>Operations gated by the grant pipeline (<strong>Stage 1, Step 0</strong>). A granted operation implements one of <code>IGrantableSelfBase</code>, <code>IGrantableMutateBase</code>, <code>IGrantableLookupBase</code>, or <code>IGrantableSearchBase</code>, and (typically) declares one or more <code>[RequiresGrant]</code> permissions. Grant evaluation runs through the registered <code>IOperationGrantProvider</code> before constraints, operation authorizers, or policy validators.</p>");
 
 		var grantedOperations = domainModel.GetAllOperations()
 			.Where(o => o.IsGranted)
@@ -726,10 +732,17 @@ public class DomainDocumenter(
 			sb.AppendLine($"    <div class=\"stat-card\"><div class=\"stat-number\">{grantedOperations.Count}</div><div class=\"stat-label\">Granted Operations</div></div>");
 			sb.AppendLine($"    <div class=\"stat-card\"><div class=\"stat-number\">{grantDomains.Count}</div><div class=\"stat-label\">Grant Domains</div></div>");
 			sb.AppendLine($"    <div class=\"stat-card\"><div class=\"stat-number\">{distinctPermissions}</div><div class=\"stat-label\">Distinct Permissions</div></div>");
-			sb.AppendLine($"    <div class=\"stat-card\"><div class=\"stat-number\" style=\"color: {(domainModel.IsOperationGrantProviderRegistered ? "#28a745" : "#cc0000")};\">{(domainModel.IsOperationGrantProviderRegistered ? "Registered" : "Missing")}</div><div class=\"stat-label\"><code>IOperationGrantProvider</code></div></div>");
+			var (providerColor, providerLabel) = domainModel.IsOperationGrantProviderRegistered
+				? ("#28a745", "Registered")
+				: this.GrantsEnforcedByServer
+					? ("#6c757d", "Server-enforced")
+					: ("#cc0000", "Missing");
+			sb.AppendLine($"    <div class=\"stat-card\"><div class=\"stat-number\" style=\"color: {providerColor};\">{providerLabel}</div><div class=\"stat-label\"><code>IOperationGrantProvider</code></div></div>");
 			sb.AppendLine("  </div>");
 
-			if (!domainModel.IsOperationGrantProviderRegistered) {
+			if (this.GrantsEnforcedByServer) {
+				sb.AppendLine("  <p>This client runtime registers no <code>IOperationGrantProvider</code>. Grant evaluation is enforced by the server that handles these operations.</p>");
+			} else if (!domainModel.IsOperationGrantProviderRegistered) {
 				sb.AppendLine("  <div class=\"error\"><strong>Critical:</strong> granted operations are declared but no <code>IOperationGrantProvider</code> is registered. Grant evaluation cannot run; access decisions will fail. Register a provider via <code>services.AddOperationGrants&lt;TResolver&gt;()</code>.</div>");
 			}
 
@@ -809,7 +822,7 @@ public class DomainDocumenter(
 		// Operation Rules Tab (renamed from "Rules")
 		sb.AppendLine("<div id=\"operations\" class=\"tab-content\">");
 		sb.AppendLine("  <h2>Operations</h2>");
-		sb.AppendLine("  <p>Each operation (<code>IDomainObject</code> / <code>IAuthorizableObject</code>) and the resource-specific authorization rules attached by its authorizer (Phase 2 of the pipeline).</p>");
+		sb.AppendLine("  <p>Each operation (<code>IDomainObject</code> / <code>IAuthorizableObject</code>) and the resource-specific authorization rules attached by its authorizer (Stage 2 of the pipeline).</p>");
 
 		// Group rules by operation
 		var rulesByOperation = combinedInfo.OperationRules
@@ -866,7 +879,7 @@ public class DomainDocumenter(
 		sb.AppendLine("<div id=\"analysis\" class=\"tab-content\">");
 		sb.AppendLine("  <h2>Security Analysis</h2>");
 
-		var analysisReport = this.RunAnalysis(sp, roleRegistry);
+		var analysisReport = this.RunAnalysis(roleRegistry);
 
 		// Overall Status
 		sb.AppendLine("  <div class=\"operation\">");
@@ -1017,9 +1030,9 @@ public class DomainDocumenter(
 		sb.AppendLine("</html>");
 	}
 
-	private AnalysisReport RunAnalysis(IServiceProvider scopedProvider, IAuthorizationRoleRegistry roleRegistry) {
-		var analyzer = DomainAnalyzerProvider.CreateAnalyzer(roleRegistry, domainModel, scopedProvider);
-		return analyzer.AnalyzeAll();
+	private AnalysisReport RunAnalysis(IAuthorizationRoleRegistry roleRegistry) {
+		var context = new AnalysisContext(domainModel, domainEnvironment, roleRegistry, AnalysisOptions.Default);
+		return DomainAnalyzerProvider.CreateAnalyzer().AnalyzeAll(context);
 	}
 
 }

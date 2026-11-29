@@ -7,6 +7,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-29
+
+### Breaking
+
+- **`IDomainAnalyzer` has one shape.** It is now `string Category { get; }` plus
+  `AnalysisReport Analyze(AnalysisContext context)`. The parameterless `Analyze()` is gone, and
+  every custom analyzer must declare its category.
+- **Analyzers are constructed without arguments.** All eight built-in analyzers lost their
+  constructor parameters (`IDomainModel`, `IDomainEnvironment`, `IAuthorizationRoleRegistry`) and
+  read them from the `AnalysisContext` passed to `Analyze`.
+- **`DomainAnalyzerProvider` no longer takes the domain.** `CreateAnalyzer()` and
+  `GetDefaultAnalyzers()` are parameterless; `GetAnalyzers(...)` is removed.
+- **`CompositeAnalyzer` takes the context at analysis time.** The constructor takes only the
+  analyzers; `AnalyzeAll(AnalysisContext context)` replaces `AnalyzeAll()`. Excluded categories
+  are applied there, from `context.Options`.
+
+### Removed
+
+- **`IDomainAnalyzerWithOptions`.** Options arrive on every analyzer through
+  `AnalysisContext.Options`.
+- **The `AnalyzerCategory` constant on each analyzer**, and the reflection that read it to apply
+  `AnalysisOptions.ExcludedCategories`. Use `IDomainAnalyzer.Category` on an instance, or
+  `AnalysisCategories` for the built-in names.
+- **The prefix constants on `MetricCategories`** (`AnonymousOperations`, `GrantedOperations`, …).
+  Use `AnalysisCategories.<Category>.MetricPrefix` or `.Metric(name)`.
+  `GetMetricCategoryDisplayName` and `GetMetricName` remain.
+
+### Added
+
+- **`AnalysisContext`** — the model, environment, role registry, and options an analysis runs
+  with, plus `IsClientRuntime` and `AnalysisContext.Create(IServiceProvider, AnalysisOptions?)`.
+- **`AnalysisCategory` and `AnalysisCategories`** — each built-in category's display name and
+  metric-key prefix, defined once.
+- **`IssueDefinition.ToIssue(category, severity, relatedTypeNames?)`** — builds the
+  `AnalysisIssue` for a definition.
+
+### Changed
+
+- **The pipeline is described in the evaluator's own terms.** Issue text and generated
+  documentation said "Phase 1, Step 1" for grants, "Phase 1, Step 2" for constraints, "Phase 2" for
+  operation authorizers, and "Phase 3" for policies. They now say Stage 1 Step 0, Stage 1 Step 1,
+  Stage 2, and Stage 3, matching the authorization evaluator.
+- **Metrics in the policy category display as "Policy Validators".** They were grouped under
+  "Policy Validation" while the same analyzer's issues were reported under "Policy Validators".
+  Metric keys are unchanged.
+
+### Fixed
+
+- **A client runtime no longer reports a missing grant provider as an error.** In `BlazorWasm` and
+  `MauiHybrid`, the shared domain assembly declares the granted operations but the client registers
+  no `IOperationGrantProvider`, because the server that handles those operations enforces them.
+  `GrantedOperationAnalyzer` reported that as an Error telling the reader to register a provider.
+  It is now Info, "enforced by the server", with no recommendation. A client that does register a
+  provider is analyzed as a server is.
+- **Grants-only operations on a client are no longer described as grant-evaluated.** The same
+  analyzer said grant evaluation "runs" for granted operations without an operation authorizer and
+  that this "can be safely ignored". On a client that registers no provider it does not run; the
+  issue now says so and points to the server.
+- **Protected resource types on a client are no longer said to "fail at runtime".** Where a client
+  registers no `IResourceAccessEvaluator`, `ProtectedResourceAnalyzer` reports missing
+  `IAccessEntryProvider<T>` registrations as enforced by the server.
+- **Generated documentation carries the same correction.** The Markdown line and the HTML grants
+  tab showed the provider as missing, in red, with a "Critical" notice; on a client they now show
+  it as server-enforced.
+
+### Updated
+
+- Updated NuGet packages (.NET 10.0.15 servicing wave).
+
+### Migration
+
+See [MIGRATION-v2.md](MIGRATION-v2.md).
+
 ## [1.0.29] - 2026-10-26
 
 ### Updated

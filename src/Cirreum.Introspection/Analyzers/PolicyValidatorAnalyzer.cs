@@ -7,12 +7,12 @@ using Cirreum.Introspection.Modeling.Types;
 /// <summary>
 /// Analyzes policy validators for coverage, conflicts, and configuration issues.
 /// </summary>
-public class PolicyValidatorAnalyzer(
-	IDomainModel domainModel,
-	IDomainEnvironment domainEnvironment
-) : IDomainAnalyzer {
+public class PolicyValidatorAnalyzer : IDomainAnalyzer {
 
-	public const string AnalyzerCategory = "Policy Validators";
+	private static readonly AnalysisCategory Area = AnalysisCategories.PolicyValidators;
+
+	/// <inheritdoc/>
+	public string Category => Area.Name;
 
 	private static class Issues {
 
@@ -52,23 +52,28 @@ public class PolicyValidatorAnalyzer(
 			"Either apply this attribute to operations that need this policy, or remove the unused policy validator.");
 	}
 
-	public AnalysisReport Analyze() {
+	/// <inheritdoc/>
+	public AnalysisReport Analyze(AnalysisContext context) {
+
+		ArgumentNullException.ThrowIfNull(context);
+		var domainModel = context.Model;
+		var domainEnvironment = context.Environment;
 
 		var issues = new List<AnalysisIssue>();
 		var metrics = new Dictionary<string, int>();
 
 		var policyRules = domainModel.GetPolicyRules();
 
-		metrics[$"{MetricCategories.PolicyValidation}PolicyCount"] = policyRules.Count;
-		metrics[$"{MetricCategories.PolicyValidation}AttributePolicyCount"] = policyRules.Count(p => p.IsAttributeBased);
-		metrics[$"{MetricCategories.PolicyValidation}GlobalPolicyCount"] = policyRules.Count(p => !p.IsAttributeBased);
+		metrics[Area.Metric("PolicyCount")] = policyRules.Count;
+		metrics[Area.Metric("AttributePolicyCount")] = policyRules.Count(p => p.IsAttributeBased);
+		metrics[Area.Metric("GlobalPolicyCount")] = policyRules.Count(p => !p.IsAttributeBased);
 
 		issues.AddRange(AnalyzePolicyOrdering(policyRules));
 		issues.AddRange(AnalyzeRuntimeTypeCoverage(policyRules, domainEnvironment.RuntimeType));
 		issues.AddRange(AnalyzePolicyOverlap(policyRules));
 		issues.AddRange(AnalyzeAttributeUsage(policyRules, domainModel));
 
-		return AnalysisReport.ForCategory(AnalyzerCategory, issues, metrics);
+		return AnalysisReport.ForCategory(Area.Name, issues, metrics);
 	}
 
 	private static List<AnalysisIssue> AnalyzePolicyOrdering(IReadOnlyList<PolicyRuleTypeInfo> policyRules) {
@@ -77,24 +82,14 @@ public class PolicyValidatorAnalyzer(
 		var orderGroups = policyRules.GroupBy(p => p.Order).Where(g => g.Count() > 1);
 		foreach (var group in orderGroups) {
 			var issue = Issues.DuplicateOrderValues(group.Key, group.Select(g => g.PolicyName));
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Warning,
-				Description: issue.Description,
-				RelatedTypeNames: [.. group.Select(g => g.PolicyType.FullName ?? g.PolicyType.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [.. group.Select(g => g.PolicyType.FullName ?? g.PolicyType.Name)]));
 		}
 
 		var orders = policyRules.Select(p => p.Order).OrderBy(o => o).ToList();
 		for (var i = 1; i < orders.Count; i++) {
 			if (orders[i] - orders[i - 1] > 100) {
 				var issue = Issues.LargeOrderingGap(orders[i - 1], orders[i]);
-				issues.Add(new AnalysisIssue(
-					Category: AnalyzerCategory,
-					Severity: IssueSeverity.Info,
-					Description: issue.Description,
-					RelatedTypeNames: [orders[i - 1].ToString(), orders[i].ToString()],
-					Recommendation: issue.Recommendation));
+				issues.Add(issue.ToIssue(Area, IssueSeverity.Info, [orders[i - 1].ToString(), orders[i].ToString()]));
 			}
 		}
 
@@ -108,12 +103,7 @@ public class PolicyValidatorAnalyzer(
 
 		foreach (var policy in policyRules.Where(p => p.SupportedRuntimeTypes.Length == 0)) {
 			var issue = Issues.NoRuntimeTypeSupport(policy.PolicyName);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Warning,
-				Description: issue.Description,
-				RelatedTypeNames: [policy.PolicyType.FullName ?? policy.PolicyType.Name],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [policy.PolicyType.FullName ?? policy.PolicyType.Name]));
 		}
 
 		var policiesForCurrentRuntime = policyRules
@@ -122,12 +112,7 @@ public class PolicyValidatorAnalyzer(
 
 		if (policiesForCurrentRuntime.Count == 0 && policyRules.Count > 0) {
 			var issue = Issues.NoCurrentRuntimeCoverage(currentRuntimeType);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Warning,
-				Description: issue.Description,
-				RelatedTypeNames: [currentRuntimeType.ToString()],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [currentRuntimeType.ToString()]));
 		}
 
 		var irrelevantPolicies = policyRules
@@ -136,12 +121,7 @@ public class PolicyValidatorAnalyzer(
 
 		foreach (var policy in irrelevantPolicies) {
 			var issue = Issues.PolicyNotForCurrentRuntime(policy.PolicyName, currentRuntimeType, policy.SupportedRuntimeTypes);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [policy.PolicyType.FullName ?? policy.PolicyType.Name],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info, [policy.PolicyType.FullName ?? policy.PolicyType.Name]));
 		}
 
 		return issues;
@@ -163,12 +143,7 @@ public class PolicyValidatorAnalyzer(
 
 		foreach (var kvp in attributeTypes.Where(kvp => kvp.Value.Count > 1)) {
 			var issue = Issues.MultiplePolicesForSameAttribute(kvp.Key.Name, kvp.Value.Select(p => p.PolicyName));
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Warning,
-				Description: issue.Description,
-				RelatedTypeNames: [.. kvp.Value.Select(p => p.PolicyType.FullName ?? p.PolicyType.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [.. kvp.Value.Select(p => p.PolicyType.FullName ?? p.PolicyType.Name)]));
 		}
 
 		return issues;
@@ -190,12 +165,7 @@ public class PolicyValidatorAnalyzer(
 
 			if (!anyOperationUsesAttribute) {
 				var issue = Issues.UnusedAttributePolicy(policy.PolicyName, attributeType.Name);
-				issues.Add(new AnalysisIssue(
-					Category: AnalyzerCategory,
-					Severity: IssueSeverity.Warning,
-					Description: issue.Description,
-					RelatedTypeNames: [policy.PolicyType.FullName ?? policy.PolicyType.Name, attributeType.FullName ?? attributeType.Name],
-					Recommendation: issue.Recommendation));
+				issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [policy.PolicyType.FullName ?? policy.PolicyType.Name, attributeType.FullName ?? attributeType.Name]));
 			}
 		}
 

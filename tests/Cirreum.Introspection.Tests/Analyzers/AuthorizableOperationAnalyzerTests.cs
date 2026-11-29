@@ -2,7 +2,6 @@ namespace Cirreum.Introspection.Tests.Analyzers;
 
 using Cirreum.Authorization;
 using Cirreum.Introspection.Analyzers;
-using Cirreum.Introspection.Modeling;
 using Cirreum.Introspection.Modeling.Types;
 
 public sealed class AuthorizableOperationAnalyzerTests {
@@ -42,20 +41,14 @@ public sealed class AuthorizableOperationAnalyzerTests {
 		IsGranted: false,
 		Permissions: PermissionSet.Empty);
 
-	private static AuthorizableOperationAnalyzer AnalyzerFor(params OperationTypeInfo[] operations) {
-		var domainModel = Substitute.For<IDomainModel>();
-		domainModel.GetAuthorizableOperations().Returns(operations);
-		domainModel.GetPolicyRules().Returns([]);
-		return new AuthorizableOperationAnalyzer(domainModel);
-	}
+	private static AnalysisReport Analyze(params OperationTypeInfo[] operations) =>
+		new AuthorizableOperationAnalyzer().Analyze(TestAnalysis.Context(TestAnalysis.Model(operations)));
 
 	[Fact]
 	public void Self_scoped_granted_operation_without_authorizer_produces_no_error() {
-		var analyzer = AnalyzerFor(
+		var report = Analyze(
 			SelfScopedGranted(typeof(GetUser)),
 			SelfScopedGranted(typeof(GetUserByExternalId)));
-
-		var report = analyzer.Analyze();
 
 		report.GetSummary().Passed.Should().BeTrue();
 		report.Issues.Should().NotContain(i => i.Severity == IssueSeverity.Error);
@@ -63,9 +56,7 @@ public sealed class AuthorizableOperationAnalyzerTests {
 
 	[Fact]
 	public void Plain_authorizable_operation_without_authorizer_still_produces_error() {
-		var analyzer = AnalyzerFor(PlainUnprotected(typeof(DeleteWidget)));
-
-		var report = analyzer.Analyze();
+		var report = Analyze(PlainUnprotected(typeof(DeleteWidget)));
 
 		var error = report.Issues.Should().ContainSingle(i => i.Severity == IssueSeverity.Error).Subject;
 		error.Description.Should().Contain("have no authorizer defined");
@@ -74,11 +65,9 @@ public sealed class AuthorizableOperationAnalyzerTests {
 
 	[Fact]
 	public void Error_names_only_the_plain_operation_not_the_granted_one() {
-		var analyzer = AnalyzerFor(
+		var report = Analyze(
 			SelfScopedGranted(typeof(GetUser)),
 			PlainUnprotected(typeof(DeleteWidget)));
-
-		var report = analyzer.Analyze();
 
 		var error = report.Issues.Should().ContainSingle(i => i.Severity == IssueSeverity.Error).Subject;
 		error.RelatedTypeNames.Should().ContainSingle().Which.Should().Be(typeof(DeleteWidget).FullName);

@@ -6,9 +6,12 @@ using Cirreum.Introspection.Modeling.Types;
 /// <summary>
 /// Analyzes authorizable operations for authorization quality issues.
 /// </summary>
-public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAnalyzer {
+public class AuthorizableOperationAnalyzer : IDomainAnalyzer {
 
-	public const string AnalyzerCategory = "Authorizable Operations";
+	private static readonly AnalysisCategory Area = AnalysisCategories.AuthorizableOperations;
+
+	/// <inheritdoc/>
+	public string Category => Area.Name;
 
 	private static class Issues {
 
@@ -62,7 +65,11 @@ public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAn
 		}
 	}
 
-	public AnalysisReport Analyze() {
+	/// <inheritdoc/>
+	public AnalysisReport Analyze(AnalysisContext context) {
+
+		ArgumentNullException.ThrowIfNull(context);
+		var domainModel = context.Model;
 
 		var issues = new List<AnalysisIssue>();
 		var metrics = new Dictionary<string, int>();
@@ -72,18 +79,18 @@ public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAn
 		var unprotectedOperations = authorizableOperations.Where(r => !r.IsProtected).ToList();
 		var policyRules = domainModel.GetPolicyRules();
 
-		metrics[$"{MetricCategories.AuthorizableOperations}OperationCount"] = authorizableOperations.Count;
-		metrics[$"{MetricCategories.AuthorizableOperations}ProtectedCount"] = protectedOperations.Count;
-		metrics[$"{MetricCategories.AuthorizableOperations}UnprotectedCount"] = unprotectedOperations.Count;
-		metrics[$"{MetricCategories.AuthorizableOperations}PolicyCount"] = policyRules.Count;
-		metrics[$"{MetricCategories.AuthorizableOperations}RuleCount"] = authorizableOperations.Sum(r => r.Rules.Count);
+		metrics[Area.Metric("OperationCount")] = authorizableOperations.Count;
+		metrics[Area.Metric("ProtectedCount")] = protectedOperations.Count;
+		metrics[Area.Metric("UnprotectedCount")] = unprotectedOperations.Count;
+		metrics[Area.Metric("PolicyCount")] = policyRules.Count;
+		metrics[Area.Metric("RuleCount")] = authorizableOperations.Sum(r => r.Rules.Count);
 
 		AnalyzeUnprotectedOperations(issues, unprotectedOperations, policyRules);
 		AnalyzeRoleOnlyOperations(issues, protectedOperations, policyRules);
 		AnalyzeAuthorizationBalance(issues, protectedOperations, policyRules);
 		AnalyzeEmptyValidators(issues, protectedOperations);
 
-		return AnalysisReport.ForCategory(AnalyzerCategory, issues, metrics);
+		return AnalysisReport.ForCategory(Area.Name, issues, metrics);
 	}
 
 	private static void AnalyzeUnprotectedOperations(
@@ -96,7 +103,7 @@ public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAn
 		}
 
 		// Granted and self-scoped operations (IGrantable* implementors) are authorized by the
-		// grant pipeline's Phase 1 — owner-scope grant resolution or self identity matching
+		// grant pipeline's Stage 1 — owner-scope grant resolution or self identity matching
 		// (ExternalId == UserId) — not by an IAuthorizer<T>. Their absence of an authorizer is
 		// by design, so they must not be reported here as "will fail authorization". The
 		// GrantedOperationAnalyzer covers them with grant-aware semantics (at Info severity).
@@ -107,12 +114,7 @@ public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAn
 
 		if (operations.Count > 0) {
 			var issue = Issues.OperationsWithNoAuthorizer(operations.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Error,
-				Description: issue.Description,
-				RelatedTypeNames: [.. operations.Select(r => r.OperationType.FullName ?? r.OperationType.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Error, [.. operations.Select(r => r.OperationType.FullName ?? r.OperationType.Name)]));
 		}
 
 		if (nonOperations.Count > 0) {
@@ -129,22 +131,12 @@ public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAn
 				var globalPolicyCount = policyRules.Count(p => !p.IsAttributeBased);
 				var issue = Issues.OperationsWithNoProtection(withoutPolicyProtection.Count, globalPolicyCount > 0);
 
-				issues.Add(new AnalysisIssue(
-					Category: AnalyzerCategory,
-					Severity: globalPolicyCount > 0 ? IssueSeverity.Info : IssueSeverity.Warning,
-					Description: issue.Description,
-					RelatedTypeNames: [.. withoutPolicyProtection.Select(r => r.OperationType.FullName ?? r.OperationType.Name)],
-					Recommendation: issue.Recommendation));
+				issues.Add(issue.ToIssue(Area, globalPolicyCount > 0 ? IssueSeverity.Info : IssueSeverity.Warning, [.. withoutPolicyProtection.Select(r => r.OperationType.FullName ?? r.OperationType.Name)]));
 			}
 
 			if (withPolicyProtection.Count > 0) {
 				var issue = Issues.OperationsWithOnlyPolicyProtection(withPolicyProtection.Count);
-				issues.Add(new AnalysisIssue(
-					Category: AnalyzerCategory,
-					Severity: IssueSeverity.Info,
-					Description: issue.Description,
-					RelatedTypeNames: [.. withPolicyProtection.Select(r => r.OperationType.FullName ?? r.OperationType.Name)],
-					Recommendation: issue.Recommendation));
+				issues.Add(issue.ToIssue(Area, IssueSeverity.Info, [.. withPolicyProtection.Select(r => r.OperationType.FullName ?? r.OperationType.Name)]));
 			}
 		}
 	}
@@ -162,12 +154,7 @@ public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAn
 
 		if (operationsWithOnlyRoleChecks.Count != 0) {
 			var issue = Issues.OperationsWithOnlyRoleChecks(operationsWithOnlyRoleChecks.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [.. operationsWithOnlyRoleChecks.Select(r => r.OperationType.FullName ?? r.OperationType.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info, [.. operationsWithOnlyRoleChecks.Select(r => r.OperationType.FullName ?? r.OperationType.Name)]));
 		}
 	}
 
@@ -180,12 +167,7 @@ public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAn
 
 		if (policyCount > protectedOperations.Count * 0.5 && protectedOperations.Count > 0) {
 			var issue = Issues.HighPolicyToAuthorizerRatio(policyCount, protectedOperations.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info));
 		}
 	}
 
@@ -199,12 +181,7 @@ public class AuthorizableOperationAnalyzer(IDomainModel domainModel) : IDomainAn
 
 		if (operationsWithEmptyAuthorizers.Count > 0) {
 			var issue = Issues.AuthorizersWithNoRules(operationsWithEmptyAuthorizers.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Warning,
-				Description: issue.Description,
-				RelatedTypeNames: [.. operationsWithEmptyAuthorizers.Select(r => r.OperationType.FullName ?? r.OperationType.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [.. operationsWithEmptyAuthorizers.Select(r => r.OperationType.FullName ?? r.OperationType.Name)]));
 		}
 	}
 

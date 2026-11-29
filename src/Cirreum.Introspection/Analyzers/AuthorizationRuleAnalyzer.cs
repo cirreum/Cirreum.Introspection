@@ -5,11 +5,12 @@ using Cirreum.Introspection.Modeling;
 /// <summary>
 /// Analyzes authorization rules for security implications and consistency.
 /// </summary>
-public class AuthorizationRuleAnalyzer(IDomainModel domainModel) : IDomainAnalyzerWithOptions {
+public class AuthorizationRuleAnalyzer : IDomainAnalyzer {
 
-	public const string AnalyzerCategory = "Authorization Rules";
+	private static readonly AnalysisCategory Area = AnalysisCategories.AuthorizationRules;
 
-	#region Issue Definitions
+	/// <inheritdoc/>
+	public string Category => Area.Name;
 
 	private static class Issues {
 
@@ -29,11 +30,11 @@ public class AuthorizationRuleAnalyzer(IDomainModel domainModel) : IDomainAnalyz
 
 	}
 
-	#endregion
+	/// <inheritdoc/>
+	public AnalysisReport Analyze(AnalysisContext context) {
 
-	public AnalysisReport Analyze() => this.Analyze(AnalysisOptions.Default);
-
-	public AnalysisReport Analyze(AnalysisOptions options) {
+		ArgumentNullException.ThrowIfNull(context);
+		var domainModel = context.Model;
 
 		var issues = new List<AnalysisIssue>();
 		var metrics = new Dictionary<string, int>();
@@ -42,10 +43,10 @@ public class AuthorizationRuleAnalyzer(IDomainModel domainModel) : IDomainAnalyz
 		var rulesWithMissingOperation = rules.Where(r => r.OperationType == typeof(MissingResource)).ToList();
 
 		// Capture metrics for this analyzer
-		metrics[$"{MetricCategories.AuthorizationRules}AuthorizerCount"] = rules.Select(r => r.AuthorizerType).Distinct().Count();
-		metrics[$"{MetricCategories.AuthorizationRules}OperationCount"] = rulesByOperation.Count(g => g.Key != typeof(MissingResource));
-		metrics[$"{MetricCategories.AuthorizationRules}OrphanedAuthorizerCount"] = rulesWithMissingOperation.Select(r => r.AuthorizerType).Distinct().Count();
-		metrics[$"{MetricCategories.AuthorizationRules}RuleCount"] = rules.Count;
+		metrics[Area.Metric("AuthorizerCount")] = rules.Select(r => r.AuthorizerType).Distinct().Count();
+		metrics[Area.Metric("OperationCount")] = rulesByOperation.Count(g => g.Key != typeof(MissingResource));
+		metrics[Area.Metric("OrphanedAuthorizerCount")] = rulesWithMissingOperation.Select(r => r.AuthorizerType).Distinct().Count();
+		metrics[Area.Metric("RuleCount")] = rules.Count;
 
 		// Check for authorizers with a missing/orphaned operation (critical error)
 		if (rulesWithMissingOperation.Count > 0) {
@@ -54,12 +55,7 @@ public class AuthorizationRuleAnalyzer(IDomainModel domainModel) : IDomainAnalyz
 				.Distinct()
 				.ToList();
 			var issue = Issues.OrphanedAuthorizers(orphanedAuthorizers.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Error,
-				Description: issue.Description,
-				RelatedTypeNames: [.. orphanedAuthorizers.Select(t => t.FullName ?? t.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Error, [.. orphanedAuthorizers.Select(t => t.FullName ?? t.Name)]));
 		}
 
 		// Check for operations with only role-based checks (informational)
@@ -73,15 +69,10 @@ public class AuthorizationRuleAnalyzer(IDomainModel domainModel) : IDomainAnalyz
 
 		if (operationsWithOnlyRoleChecks.Count != 0) {
 			var issue = Issues.OperationsWithOnlyRoleChecks(operationsWithOnlyRoleChecks.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [.. operationsWithOnlyRoleChecks.Select(g => g.Key.FullName ?? g.Key.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info, [.. operationsWithOnlyRoleChecks.Select(g => g.Key.FullName ?? g.Key.Name)]));
 		}
 
-		return AnalysisReport.ForCategory(AnalyzerCategory, issues, metrics);
+		return AnalysisReport.ForCategory(Area.Name, issues, metrics);
 	}
 
 }

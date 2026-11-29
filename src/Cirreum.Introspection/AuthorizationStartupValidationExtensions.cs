@@ -1,7 +1,5 @@
 namespace Cirreum.Introspection;
 
-using Cirreum.Authorization;
-using Cirreum.Introspection.Modeling;
 using Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
@@ -25,10 +23,7 @@ public static class AuthorizationStartupValidationExtensions {
 		using var scope = services.CreateScope();
 		var sp = scope.ServiceProvider;
 
-		var domainModel = sp.GetRequiredService<IDomainModel>();
-		var registry = sp.GetRequiredService<IAuthorizationRoleRegistry>();
-		var analyzer = DomainAnalyzerProvider.CreateAnalyzer(registry, domainModel, sp, options);
-		var report = analyzer.AnalyzeAll();
+		var report = DomainAnalyzerProvider.CreateAnalyzer().AnalyzeAll(AnalysisContext.Create(sp, options));
 		var summary = report.GetSummary();
 
 		if (!summary.Passed) {
@@ -45,10 +40,7 @@ public static class AuthorizationStartupValidationExtensions {
 		using var scope = services.CreateScope();
 		var sp = scope.ServiceProvider;
 
-		var domainModel = sp.GetRequiredService<IDomainModel>();
-		var registry = sp.GetRequiredService<IAuthorizationRoleRegistry>();
-		var analyzer = DomainAnalyzerProvider.CreateAnalyzer(registry, domainModel, sp, options);
-		var report = analyzer.AnalyzeAll();
+		var report = DomainAnalyzerProvider.CreateAnalyzer().AnalyzeAll(AnalysisContext.Create(sp, options));
 
 		return report.GetSummary().Passed ? null : report;
 	}
@@ -62,9 +54,6 @@ public static class AuthorizationStartupValidationExtensions {
 		using var scope = services.CreateScope();
 		var sp = scope.ServiceProvider;
 
-		var domainModel = sp.GetRequiredService<IDomainModel>();
-		var registry = sp.GetRequiredService<IAuthorizationRoleRegistry>();
-		var analyzer = DomainAnalyzerProvider.CreateAnalyzer(registry, domainModel, sp, options);
-		return analyzer.AnalyzeAll();
+		return DomainAnalyzerProvider.CreateAnalyzer().AnalyzeAll(AnalysisContext.Create(sp, options));
 	}
 }

@@ -5,9 +5,12 @@ using Cirreum.Introspection.Modeling;
 /// <summary>
 /// Analyzes anonymous operations and detects security gaps.
 /// </summary>
-public class AnonymousOperationAnalyzer(IDomainModel domainModel) : IDomainAnalyzer {
+public class AnonymousOperationAnalyzer : IDomainAnalyzer {
 
-	public const string AnalyzerCategory = "Anonymous Operations";
+	private static readonly AnalysisCategory Area = AnalysisCategories.AnonymousOperations;
+
+	/// <inheritdoc/>
+	public string Category => Area.Name;
 
 	private static readonly string[] SuspiciousWords = [
 		"delete", "remove", "admin", "update", "modify", "create", "getall",
@@ -40,7 +43,11 @@ public class AnonymousOperationAnalyzer(IDomainModel domainModel) : IDomainAnaly
 		}
 	}
 
-	public AnalysisReport Analyze() {
+	/// <inheritdoc/>
+	public AnalysisReport Analyze(AnalysisContext context) {
+
+		ArgumentNullException.ThrowIfNull(context);
+		var domainModel = context.Model;
 
 		var issues = new List<AnalysisIssue>();
 		var metrics = new Dictionary<string, int>();
@@ -51,8 +58,8 @@ public class AnonymousOperationAnalyzer(IDomainModel domainModel) : IDomainAnaly
 			.Where(r => IsPotentiallySecuritySensitive(r.OperationType.Name))
 			.ToList();
 
-		metrics[$"{MetricCategories.AnonymousOperations}AnonymousOperationCount"] = anonymousOperations.Count;
-		metrics[$"{MetricCategories.AnonymousOperations}SuspiciousOperationCount"] = suspiciousAnonymous.Count;
+		metrics[Area.Metric("AnonymousOperationCount")] = anonymousOperations.Count;
+		metrics[Area.Metric("SuspiciousOperationCount")] = suspiciousAnonymous.Count;
 
 		if (anonymousOperations.Count > 0) {
 			const int maxTypesToInclude = 5;
@@ -63,25 +70,15 @@ public class AnonymousOperationAnalyzer(IDomainModel domainModel) : IDomainAnaly
 				.ToList();
 
 			var issue = Issues.AnonymousOperationsFound(anonymousOperations.Count, maxTypesToInclude);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: typeSample,
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info, typeSample));
 		}
 
 		if (suspiciousAnonymous.Count > 0) {
 			var issue = Issues.SuspiciousAnonymousOperations(suspiciousAnonymous.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Warning,
-				Description: issue.Description,
-				RelatedTypeNames: [.. suspiciousAnonymous.Select(r => r.OperationType.FullName ?? r.OperationType.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [.. suspiciousAnonymous.Select(r => r.OperationType.FullName ?? r.OperationType.Name)]));
 		}
 
-		return AnalysisReport.ForCategory(AnalyzerCategory, issues, metrics);
+		return AnalysisReport.ForCategory(Area.Name, issues, metrics);
 	}
 
 	private static bool IsPotentiallySecuritySensitive(string typeName) {

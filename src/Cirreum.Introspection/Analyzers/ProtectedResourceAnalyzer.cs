@@ -5,9 +5,12 @@ using Cirreum.Introspection.Modeling;
 /// <summary>
 /// Analyzes object-level ACL configuration.
 /// </summary>
-public class ProtectedResourceAnalyzer(IDomainModel domainModel) : IDomainAnalyzer {
+public class ProtectedResourceAnalyzer : IDomainAnalyzer {
 
-	public const string AnalyzerCategory = "Object-Level ACL";
+	private static readonly AnalysisCategory Area = AnalysisCategories.ObjectLevelAcl;
+
+	/// <inheritdoc/>
+	public string Category => Area.Name;
 
 	private static class Issues {
 
@@ -24,6 +27,12 @@ public class ProtectedResourceAnalyzer(IDomainModel domainModel) : IDomainAnalyz
 			"Register an IAccessEntryProvider<T> for each IProtectedResource type to supply access " +
 			"entries and hierarchy navigation.");
 
+		public static IssueDefinition ProvidersEnforcedByServer(int missingCount, int totalCount) => new(
+			$"Found {missingCount} of {totalCount} IProtectedResource type(s) without a registered " +
+			"IAccessEntryProvider<T>. This client runtime registers no IResourceAccessEvaluator; " +
+			"object-level ACL checks for these types are enforced by the server that handles them.",
+			null);
+
 		public static IssueDefinition EvaluatorWithoutProtectedTypes() => new(
 			"IResourceAccessEvaluator is registered but no IProtectedResource types were found " +
 			"in the domain. The evaluator is available but has no types to protect.",
@@ -36,7 +45,11 @@ public class ProtectedResourceAnalyzer(IDomainModel domainModel) : IDomainAnalyz
 			null);
 	}
 
-	public AnalysisReport Analyze() {
+	/// <inheritdoc/>
+	public AnalysisReport Analyze(AnalysisContext context) {
+
+		ArgumentNullException.ThrowIfNull(context);
+		var domainModel = context.Model;
 
 		var issues = new List<AnalysisIssue>();
 		var metrics = new Dictionary<string, int>();
@@ -47,50 +60,38 @@ public class ProtectedResourceAnalyzer(IDomainModel domainModel) : IDomainAnalyz
 		var providerCount = typesWithProvider.Count;
 		var missingProviders = protectedTypes.Where(t => !typesWithProvider.Contains(t)).ToList();
 
-		metrics[$"{MetricCategories.ObjectLevelAcl}EvaluatorRegistered"] = evaluatorRegistered ? 1 : 0;
-		metrics[$"{MetricCategories.ObjectLevelAcl}ProtectedResourceTypeCount"] = protectedTypes.Count;
-		metrics[$"{MetricCategories.ObjectLevelAcl}ProviderCount"] = providerCount;
+		metrics[Area.Metric("EvaluatorRegistered")] = evaluatorRegistered ? 1 : 0;
+		metrics[Area.Metric("ProtectedResourceTypeCount")] = protectedTypes.Count;
+		metrics[Area.Metric("ProviderCount")] = providerCount;
 
 		if (!evaluatorRegistered && protectedTypes.Count == 0) {
 			var issue = Issues.NoEvaluatorRegistered();
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info));
 		}
 
 		if (evaluatorRegistered && protectedTypes.Count == 0) {
 			var issue = Issues.EvaluatorWithoutProtectedTypes();
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info));
 		}
 
 		if (missingProviders.Count > 0) {
-			var issue = Issues.MissingProviders(missingProviders.Count, protectedTypes.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: evaluatorRegistered ? IssueSeverity.Warning : IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [.. missingProviders.Select(t => t.FullName ?? t.Name)],
-				Recommendation: issue.Recommendation));
+			// A client that registers no evaluator does not run object-level checks; the
+			// server handling the resource does.
+			var enforcedByServer = context.IsClientRuntime && !evaluatorRegistered;
+			var issue = enforcedByServer
+				? Issues.ProvidersEnforcedByServer(missingProviders.Count, protectedTypes.Count)
+				: Issues.MissingProviders(missingProviders.Count, protectedTypes.Count);
+			issues.Add(issue.ToIssue(
+				Area,
+				evaluatorRegistered ? IssueSeverity.Warning : IssueSeverity.Info,
+				[.. missingProviders.Select(t => t.FullName ?? t.Name)]));
 		}
 
 		if (evaluatorRegistered && protectedTypes.Count > 0) {
 			var issue = Issues.Summary(protectedTypes.Count, providerCount);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [.. protectedTypes.Select(t => t.FullName ?? t.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info, [.. protectedTypes.Select(t => t.FullName ?? t.Name)]));
 		}
 
-		return AnalysisReport.ForCategory(AnalyzerCategory, issues, metrics);
+		return AnalysisReport.ForCategory(Area.Name, issues, metrics);
 	}
 }

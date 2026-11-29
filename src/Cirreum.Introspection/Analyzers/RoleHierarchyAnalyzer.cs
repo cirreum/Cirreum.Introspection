@@ -6,13 +6,12 @@ using System.Collections.Immutable;
 /// <summary>
 /// Analyzes role hierarchy for structural issues, inheritance patterns, and security implications.
 /// </summary>
-public class RoleHierarchyAnalyzer(
-	IAuthorizationRoleRegistry registry
-) : IDomainAnalyzerWithOptions {
+public class RoleHierarchyAnalyzer : IDomainAnalyzer {
 
-	public const string AnalyzerCategory = "Role Hierarchy";
+	private static readonly AnalysisCategory Area = AnalysisCategories.RoleHierarchy;
 
-	#region Issue Definitions
+	/// <inheritdoc/>
+	public string Category => Area.Name;
 
 	private static class Issues {
 
@@ -42,11 +41,12 @@ public class RoleHierarchyAnalyzer(
 
 	}
 
-	#endregion
+	/// <inheritdoc/>
+	public AnalysisReport Analyze(AnalysisContext context) {
 
-	public AnalysisReport Analyze() => this.Analyze(AnalysisOptions.Default);
-
-	public AnalysisReport Analyze(AnalysisOptions options) {
+		ArgumentNullException.ThrowIfNull(context);
+		var registry = context.RoleRegistry;
+		var options = context.Options;
 		var issues = new List<AnalysisIssue>();
 		var metrics = new Dictionary<string, int>();
 
@@ -61,7 +61,7 @@ public class RoleHierarchyAnalyzer(
 		var circularIssues = AnalyzeCircularReferences(registry);
 		issues.AddRange(circularIssues);
 
-		return AnalysisReport.ForCategory(AnalyzerCategory, issues, metrics);
+		return AnalysisReport.ForCategory(Area.Name, issues, metrics);
 	}
 
 	private static (List<AnalysisIssue>, Dictionary<string, int>) AnalyzeHierarchyStructure(
@@ -74,36 +74,26 @@ public class RoleHierarchyAnalyzer(
 
 		// Find top-level roles (not inherited by any other role)
 		var topRoles = allRoles.Where(r => registry.GetInheritingRoles(r).Count == 0).ToList();
-		metrics[$"{MetricCategories.RoleHierarchy}TopLevelRolesCount"] = topRoles.Count;
+		metrics[Area.Metric("TopLevelRolesCount")] = topRoles.Count;
 
 		// Find leaf roles (don't inherit from any other role)
 		var leafRoles = allRoles.Where(r => registry.GetInheritedRoles(r).Count == 0).ToList();
-		metrics[$"{MetricCategories.RoleHierarchy}LeafRolesCount"] = leafRoles.Count;
+		metrics[Area.Metric("LeafRolesCount")] = leafRoles.Count;
 
 		// Calculate hierarchy depth
 		var (maxDepth, longestPath) = FindLongestPath(registry);
-		metrics[$"{MetricCategories.RoleHierarchy}MaxDepth"] = maxDepth;
+		metrics[Area.Metric("MaxDepth")] = maxDepth;
 
 		if (maxDepth > options.MaxHierarchyDepth) {
 			var issue = Issues.HierarchyTooDeep(maxDepth, options.MaxHierarchyDepth);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Warning,
-				Description: issue.Description,
-				RelatedTypeNames: [.. longestPath.Select(r => r.ToString())],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [.. longestPath.Select(r => r.ToString())]));
 		}
 
 		// Detect isolated roles (not part of main hierarchy)
 		var isolatedRoles = FindIsolatedRoles(registry, allRoles);
 		if (isolatedRoles.Count > 0) {
 			var issue = Issues.IsolatedRoles(isolatedRoles);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Warning,
-				Description: issue.Description,
-				RelatedTypeNames: [.. isolatedRoles.Select(r => r.ToString())],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Warning, [.. isolatedRoles.Select(r => r.ToString())]));
 		}
 
 		return (issues, metrics);
@@ -120,12 +110,7 @@ public class RoleHierarchyAnalyzer(
 			if (HasCycle(registry, role, visited, path)) {
 				var cycle = path.Reverse().ToList();
 				var issue = Issues.CircularReference(cycle);
-				issues.Add(new AnalysisIssue(
-					Category: AnalyzerCategory,
-					Severity: IssueSeverity.Error,
-					Description: issue.Description,
-					RelatedTypeNames: [.. cycle.Select(r => r.ToString())],
-					Recommendation: issue.Recommendation));
+				issues.Add(issue.ToIssue(Area, IssueSeverity.Error, [.. cycle.Select(r => r.ToString())]));
 			}
 		}
 
@@ -162,95 +147,6 @@ public class RoleHierarchyAnalyzer(
 		path.Pop();
 		return false;
 	}
-
-	//private static List<AnalysisIssue> AnalyzeSecurityBoundaries(IAuthorizationRoleRegistry registry) {
-	//	var issues = new List<AnalysisIssue>();
-	//	var appRoles = registry.GetRegisteredRoles().Where(r => r.IsApplicationRole).ToList();
-
-	//	// Check that system role only inherits from admin
-	//	var systemRole = ApplicationRoles.AppSystemRole;
-	//	var systemInherits = registry.GetInheritedRoles(systemRole);
-
-	//	if (systemInherits.Count > 1 || (systemInherits.Count == 1 && !systemInherits.Contains(ApplicationRoles.AppAdminRole))) {
-	//		issues.Add(new AnalysisIssue(
-	//			Category: AnalyzerCategory,
-	//			Severity: IssueSeverity.Error,
-	//			Description: $"Security boundary violation: System role should only inherit from Admin role",
-	//			RelatedObjects: [systemRole, .. systemInherits.Cast<object>()]));
-	//	}
-
-	//	// Check that admin role only inherits from manager and agent
-	//	var adminRole = ApplicationRoles.AppAdminRole;
-	//	var adminInherits = registry.GetInheritedRoles(adminRole);
-	//	var expectedAdminInherits = new HashSet<Role> {
-	//		ApplicationRoles.AppManagerRole,
-	//		ApplicationRoles.AppAgentRole
-	//	};
-
-	//	if (!adminInherits.SetEquals(expectedAdminInherits)) {
-	//		var unexpected = adminInherits.Except(expectedAdminInherits).ToList();
-	//		var missing = expectedAdminInherits.Except(adminInherits).ToList();
-
-	//		if (unexpected.Count > 0) {
-	//			issues.Add(new AnalysisIssue(
-	//				Category: AnalyzerCategory,
-	//				Severity: IssueSeverity.Warning,
-	//				Description: $"Admin role has unexpected inheritance from: {string.Join(", ", unexpected)}",
-	//				RelatedObjects: [.. unexpected.Cast<object>()]));
-	//		}
-
-	//		if (missing.Count > 0) {
-	//			issues.Add(new AnalysisIssue(
-	//				Category: AnalyzerCategory,
-	//				Severity: IssueSeverity.Warning,
-	//				Description: $"Admin role is missing expected inheritance from: {string.Join(", ", missing)}",
-	//				RelatedObjects: [.. missing.Cast<object>()]));
-	//		}
-	//	}
-
-	//	return issues;
-	//}
-
-	//private static List<AnalysisIssue> AnalyzeInvalidInheritance(IAuthorizationRoleRegistry registry) {
-	//	var issues = new List<AnalysisIssue>();
-	//	var allRoles = registry.GetRegisteredRoles();
-
-	//	foreach (var role in allRoles) {
-	//		var inheritedRoles = registry.GetInheritedRoles(role);
-
-	//		// Check for custom roles inheriting from app:system or app:admin
-	//		if (!role.IsApplicationRole ||
-	//			(role != ApplicationRoles.AppSystemRole && role != ApplicationRoles.AppAdminRole)) {
-
-	//			var restrictedInheritance = inheritedRoles.Where(r =>
-	//				r == ApplicationRoles.AppSystemRole ||
-	//				r == ApplicationRoles.AppAdminRole).ToList();
-
-	//			if (restrictedInheritance.Count > 0) {
-	//				issues.Add(new AnalysisIssue(
-	//					Category: AnalyzerCategory,
-	//					Severity: IssueSeverity.Error,
-	//					Description: $"Security violation: Role '{role}' inherits from restricted role(s): {string.Join(", ", restrictedInheritance)}",
-	//					RelatedObjects: [role, .. restrictedInheritance.Cast<object>()]));
-	//			}
-	//		}
-
-	//		// Check if app namespace roles inherit from custom namespace roles
-	//		if (role.IsApplicationRole) {
-	//			var customNamespaceInheritance = inheritedRoles.Where(r => !r.IsApplicationRole).ToList();
-
-	//			if (customNamespaceInheritance.Count > 0) {
-	//				issues.Add(new AnalysisIssue(
-	//					Category: AnalyzerCategory,
-	//					Severity: IssueSeverity.Warning,
-	//					Description: $"Application role '{role}' inherits from custom namespace role(s): {string.Join(", ", customNamespaceInheritance)}",
-	//					RelatedObjects: [role, .. customNamespaceInheritance.Cast<object>()]));
-	//			}
-	//		}
-	//	}
-
-	//	return issues;
-	//}
 
 	private static (int Depth, List<Role> Path) FindLongestPath(IAuthorizationRoleRegistry registry) {
 		var allRoles = registry.GetRegisteredRoles();

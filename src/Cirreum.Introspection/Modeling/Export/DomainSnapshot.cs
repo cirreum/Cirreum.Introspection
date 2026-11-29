@@ -119,8 +119,8 @@ public record DomainSnapshot {
 			ExcludedCategories = []
 		};
 
-		var analyzer = DomainAnalyzerProvider.CreateAnalyzer(roleRegistry, domainModel, sp, analysisOptions);
-		var analysisReport = analyzer.AnalyzeAll();
+		var analysisContext = new AnalysisContext(domainModel, domainEnvironment, roleRegistry, analysisOptions);
+		var analysisReport = DomainAnalyzerProvider.CreateAnalyzer().AnalyzeAll(analysisContext);
 
 		var roleHierarchy = BuildRoleHierarchy(roleRegistry);
 		var catalog = domainModel.GetCatalog();

@@ -5,19 +5,26 @@ using Cirreum.Introspection.Modeling;
 /// <summary>
 /// Analyzes authorization constraint registrations.
 /// </summary>
-public class AuthorizationConstraintAnalyzer(IDomainModel domainModel) : IDomainAnalyzer {
+public class AuthorizationConstraintAnalyzer : IDomainAnalyzer {
 
-	public const string AnalyzerCategory = "Authorization Constraints";
+	private static readonly AnalysisCategory Area = AnalysisCategories.AuthorizationConstraints;
+
+	/// <inheritdoc/>
+	public string Category => Area.Name;
 
 	private static class Issues {
 
 		public static IssueDefinition ConstraintSummary(int count) => new(
 			$"{count} authorization constraint(s) registered. These run in registration order " +
-			"as Phase 1, Step 2 of the authorization pipeline.",
+			"as Stage 1, Step 1 of the authorization pipeline.",
 			null);
 	}
 
-	public AnalysisReport Analyze() {
+	/// <inheritdoc/>
+	public AnalysisReport Analyze(AnalysisContext context) {
+
+		ArgumentNullException.ThrowIfNull(context);
+		var domainModel = context.Model;
 
 		var issues = new List<AnalysisIssue>();
 		var metrics = new Dictionary<string, int>();
@@ -26,19 +33,14 @@ public class AuthorizationConstraintAnalyzer(IDomainModel domainModel) : IDomain
 		var authorizableOperations = domainModel.GetAuthorizableOperations();
 		var authorizableCount = authorizableOperations.Count(r => r.RequiresAuthorization);
 
-		metrics[$"{MetricCategories.AuthorizationConstraints}ConstraintCount"] = constraintTypes.Count;
-		metrics[$"{MetricCategories.AuthorizationConstraints}AuthorizableOperationCount"] = authorizableCount;
+		metrics[Area.Metric("ConstraintCount")] = constraintTypes.Count;
+		metrics[Area.Metric("AuthorizableOperationCount")] = authorizableCount;
 
 		if (constraintTypes.Count > 0) {
 			var issue = Issues.ConstraintSummary(constraintTypes.Count);
-			issues.Add(new AnalysisIssue(
-				Category: AnalyzerCategory,
-				Severity: IssueSeverity.Info,
-				Description: issue.Description,
-				RelatedTypeNames: [.. constraintTypes.Select(t => t.FullName ?? t.Name)],
-				Recommendation: issue.Recommendation));
+			issues.Add(issue.ToIssue(Area, IssueSeverity.Info, [.. constraintTypes.Select(t => t.FullName ?? t.Name)]));
 		}
 
-		return AnalysisReport.ForCategory(AnalyzerCategory, issues, metrics);
+		return AnalysisReport.ForCategory(Area.Name, issues, metrics);
 	}
 }
