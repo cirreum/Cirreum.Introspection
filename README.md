@@ -12,7 +12,7 @@
 
 **Cirreum.Introspection** provides a reflection-derived domain model, a suite of analyzers that inspect authorization configuration, and a `DomainDocumenter` that emits human-readable reports from a live Cirreum application.
 
-This package is opt-in. Apps reference it only when they want to validate, document, or analyze their domain. None of the runtime packages (`Cirreum.Runtime.Server`, `Cirreum.Runtime.Serverless`, `Cirreum.Runtime.Wasm`) depend on it.
+This package is opt-in. Apps reference it only when they want to validate, document, or analyze their domain. None of the runtime packages (`Cirreum.Runtime.Server`, `Cirreum.Runtime.Console`, `Cirreum.Runtime.Wasm`) depend on it.
 
 ### Install
 
